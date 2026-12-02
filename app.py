@@ -7,6 +7,29 @@ ARQUIVO = "estoque.json"
 itens = []
 proximo_id = [1]
 
+TIPOS = [
+    "Teclado Novo",
+    "Teclado Usado",
+    "Mouse Novo",
+    "Mouse Usado",
+    "PC",
+    "Monitor",
+    "Fonte de PC",
+    "Fonte de Chromebook",
+    "Outro"
+]
+
+UNIDADES = [
+    "01-Unidade Colegio",
+    "02-Creche Vila da Penha",
+    "03-Escola Vila da Penha",
+    "04-Escola Cachambi",
+    "05-Unidade Vila Isabel",
+    "06-Creche Cachambi",
+    "07-Unidade Vila Valqueire - Quiririm",
+    "08-Unidade Vila Valqueire - Center"
+]
+
 def hora_brasil():
     return (datetime.now(timezone.utc) - timedelta(hours=3)).replace(tzinfo=None)
 
@@ -36,8 +59,10 @@ def foto_para_base64(arquivo):
 
 @app.route("/")
 def index():
-    tipos = ["Teclado", "Mouse", "PC", "Monitor", "Outro"]
     filtro = request.args.get("filtro", "Todos")
+    filtro_unidade = request.args.get("unidade", "Todas")
+    opcoes_tipo = "".join([f"<option>{t}</option>" for t in TIPOS])
+    opcoes_unidade = "".join([f"<option>{u}</option>" for u in UNIDADES])
     html = f"""
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
@@ -54,59 +79,105 @@ def index():
     .badge{{padding:4px 10px; border-radius:20px; font-weight:bold; font-size:12px; color:white}}
     .filtros{{display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px}}
     .filtros a{{background:white; color:#5C2E12; padding:8px 12px; border-radius:20px; text-decoration:none; font-weight:bold; font-size:13px}}
+    .secao{{color:white; font-weight:bold; font-size:16px; margin:14px 0 8px 0}}
     </style>
     <div class="box">
     <div class="titulo">BALANCO DE ESTOQUE - TI</div>
+    <div class="secao">Resumo por unidade</div>
     <div class="resumo">
     """
-    for t in tipos:
-        total = sum([i['quantidade'] for i in itens if i['tipo'] == t and i['status'] == 'Em estoque'])
+    for u in UNIDADES:
+        total_u = sum([i['quantidade'] for i in itens if i.get('unidade') == u and i['status'] in ('Estoque Novo', 'Reutilizavel')])
+        desc_u = sum([i['quantidade'] for i in itens if i.get('unidade') == u and i['status'] == 'Descarte'])
+        html += f"<div><b>{u}</b><br>Em estoque: {total_u}<br>Descartes: {desc_u}</div>"
+    html += f"""
+    </div>
+    <div class="secao">Resumo geral por item</div>
+    <div class="resumo">
+    """
+    for t in TIPOS:
+        total = sum([i['quantidade'] for i in itens if i['tipo'] == t and i['status'] in ('Estoque Novo', 'Reutilizavel')])
         html += f"<div><b>{t}</b><br>Em estoque: {total}</div>"
-    total_aprov = sum([i['quantidade'] for i in itens if i['status'] == 'Aproveitado'])
+    total_novo = sum([i['quantidade'] for i in itens if i['status'] == 'Estoque Novo'])
+    total_reut = sum([i['quantidade'] for i in itens if i['status'] == 'Reutilizavel'])
     total_desc = sum([i['quantidade'] for i in itens if i['status'] == 'Descarte'])
     html += f"""
-    <div style="background:#d4edda;"><b>Aproveitados</b><br>{total_aprov}</div>
+    <div style="background:#d4edda;"><b>Estoque Novo</b><br>{total_novo}</div>
+    <div style="background:#cce5ff;"><b>Reutilizaveis</b><br>{total_reut}</div>
     <div style="background:#f8d7da;"><b>Descartes</b><br>{total_desc}</div>
     </div>
     <div class="filtros">
-      <a href="/?filtro=Todos">Todos</a>
-      <a href="/?filtro=Em estoque">Em estoque</a>
-      <a href="/?filtro=Aproveitado">Aproveitados</a>
-      <a href="/?filtro=Descarte">Descartes</a>
+      <a href="/?filtro=Todos&unidade=Todas">Todos</a>
+      <a href="/?filtro=Estoque Novo&unidade={filtro_unidade}">Estoque Novo</a>
+      <a href="/?filtro=Reutilizavel&unidade={filtro_unidade}">Reutilizaveis</a>
+      <a href="/?filtro=Descarte&unidade={filtro_unidade}">Descartes</a>
+    </div>
+    <div class="filtros">
+    """
+    for u in UNIDADES:
+        html += f"<a href='/?filtro={filtro}&unidade={u}'>{u}</a>"
+    html += f"""
     </div>
     <div class="card">
       <b>Cadastrar item</b>
       <form action="/cadastrar" method="post" enctype="multipart/form-data">
-        <select name="tipo" required>
-          <option>Teclado</option><option>Mouse</option><option>PC</option><option>Monitor</option><option>Outro</option>
+        <select name="unidade" required>
+          <option value="">Selecione a Unidade</option>
+          {opcoes_unidade}
         </select>
+        <select name="tipo" id="tipoSelect" onchange="verificarPC()" required>{opcoes_tipo}</select>
         <input name="descricao" placeholder="Descricao ex: Teclado Dell preto" required>
+        <input name="serial" id="serialInput" placeholder="Numero de serial do PC">
         <input name="quantidade" type="number" min="1" value="1" required>
-        <select name="status">
-          <option>Em estoque</option><option>Aproveitado</option><option>Descarte</option>
+        <select name="status" required>
+          <option>Estoque Novo</option>
+          <option>Reutilizavel</option>
+          <option>Descarte</option>
         </select>
-        <textarea name="motivo" placeholder="Motivo do descarte ou observacao (se for descarte, explique o porque)"></textarea>
+        <textarea name="motivo" placeholder="Motivo do descarte ou observacao"></textarea>
         <label style="font-size:13px; font-weight:bold;">Foto do item:</label>
         <input name="foto" type="file" accept="image/*" capture="environment">
         <button style="background:#00aaff; color:white;">Salvar no estoque</button>
       </form>
     </div>
+    <script>
+    function verificarPC(){{
+        var t = document.getElementById('tipoSelect').value;
+        var s = document.getElementById('serialInput');
+        if(t == 'PC'){{
+            s.placeholder = 'Numero de serial do PC - obrigatorio';
+            s.required = true;
+            s.style.border = '2px solid #00aaff';
+        }} else {{
+            s.placeholder = 'Numero de serial (se tiver)';
+            s.required = false;
+            s.style.border = '1px solid #ccc';
+        }}
+    }}
+    verificarPC();
+    </script>
     """
     for i in itens:
         if filtro != "Todos" and i['status'] != filtro:
             continue
-        cor = "#28a745" if i['status'] == "Em estoque" else "#00aaff" if i['status'] == "Aproveitado" else "#dc3545"
+        if filtro_unidade != "Todas" and i.get('unidade', '') != filtro_unidade:
+            continue
+        cor = "#28a745" if i['status'] == "Estoque Novo" else "#00aaff" if i['status'] == "Reutilizavel" else "#dc3545"
         foto_html = f"<img src='{i['foto']}'>" if i.get('foto') else ""
         motivo_html = f"<div style='background:#fff3cd; padding:8px; border-radius:6px;'><b>Motivo:</b> {i['motivo']}</div>" if i.get('motivo') else ""
+        serial_html = f"<br>Serial: <b>{i['serial']}</b>" if i.get('serial') else ""
+        unidade_html = i.get('unidade', 'Sem unidade')
         html += f"""
         <div class="card">
-          <b style="font-size:17px;">{i['tipo']} - {i['descricao']}</b><br>
+          <b style="font-size:17px;">{i['tipo']} - {i['descricao']}</b>{serial_html}<br>
+          Unidade: <b>{unidade_html}</b><br>
           Quantidade: {i['quantidade']} | Data: {i['data']}<br>
           <span class="badge" style="background:{cor};">{i['status']}</span>
           {foto_html}
           {motivo_html}
           <div class="botoes">
-            <form action="/status/{i['id']}/Aproveitado" method="post"><button style="background:#00aaff; color:white;">Aproveitar</button></form>
+            <form action="/status/{i['id']}/Estoque Novo" method="post"><button style="background:#28a745; color:white;">Estoque Novo</button></form>
+            <form action="/status/{i['id']}/Reutilizavel" method="post"><button style="background:#00aaff; color:white;">Reutilizavel</button></form>
             <form action="/status/{i['id']}/Descarte" method="post"><button style="background:#dc3545; color:white;">Descartar</button></form>
           </div>
           <form action="/excluir/{i['id']}" method="post" style="margin-top:6px;"><button style="background:#333; color:white;">Excluir</button></form>
@@ -119,8 +190,10 @@ def index():
 def cadastrar():
     itens.append({
         "id": proximo_id[0],
+        "unidade": request.form['unidade'],
         "tipo": request.form['tipo'],
         "descricao": request.form['descricao'],
+        "serial": request.form.get('serial', '').strip(),
         "quantidade": int(request.form['quantidade']),
         "status": request.form['status'],
         "motivo": request.form.get('motivo', '').strip(),
